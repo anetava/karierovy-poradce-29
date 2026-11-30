@@ -27,3 +27,11 @@ node_modules/.bin/firebase emulators:exec --only firestore,auth --project demo-p
 Testy: chybný JSON, velikost a struktura, prázdná práce, neznámá pole, souběžné kliknutí, opakování po ztrátě potvrzení, oddělení identit, přístup vyučující a odhlášení, 50 paralelních odevzdání × 10 případů v emulátoru. Browser QA: místní náhled, chybný soubor, detail vyučující s testovacími daty, odhlášení a šířky 320/390/768 px. Fyzický iPhone nebyl součástí testu.
 
 `src/store.js` je izolovaná odvozená kopie existujícího adaptéru: shodné cesty a validace, studentská aplikace má jiné jméno a pouze paměťovou autentizaci. Nová pravidla ani jejich nasazení nejsou potřebná.
+
+## Hodnocení právních auditů
+
+Po přihlášení v učitelském přehledu a potvrzení seznamu ze serveru lze spustit hodnocení celé načtené skupiny. Přehled rozlišuje schválené případy, nedokončené přenosy a chyby načtení. Shoda příjmení se označí k ověření. Samostatné záznamy zůstávají dohledatelné podle času a identifikátoru odevzdání.
+
+Každý případ má maximálně 10 bodů. Právní závěr a jeho použití na skutkový stav mají 6 bodů, doklady ověření 2 body a rozbor odpovědi AI s doporučením další 2 body. Návrh vychází z verzovaného klíče pro deset zadání a z pravidel pro rozpoznání obsahu v rozboru. U podkladů se ověřuje jejich přítomnost a rozpoznatelný odkaz. Přesnost citace, význam formulací a kvalitu argumentace před schválením ověřuje vyučující. Rozhodným dnem je 24. 11. 2026 podle zadání, u pozdějšího vzniku pracovního poměru se uvádí 1. 12. 2026. Vzorová řešení vycházejí ze [zákoníku práce v e-Sbírce](https://e-sbirka.gov.cz/sb/2006/262) a [textu zákona a příručky MPSV](https://ppropo.mpsv.cz/zakon_262_2006).
+
+Vyučující může přepsat body i českou zpětnou vazbu a schválit jednotlivý případ. Po úpravě schváleného případu je potřeba nové schválení. CSV obsahuje skupinové součty. JSON obsahuje i jednotlivá kritéria, zpětnou vazbu a stav schválení. Původní odpovědi jsou k dispozici v přehledu při kontrole. Výsledky zůstávají v paměti stránky do odhlášení nebo zavření a lze je stáhnout. Hodnocení využívá stávající učitelské čtení z Firestore a běží v prohlížeči. Export míří do místního souboru. Pro ověření klíče a výpočtů spusťte `node --test odevzdavarna/tests/grading.test.mjs`.

@@ -1,11 +1,13 @@
+import { createGradingView } from './grading-ui.js';
 import { createAuditStore } from './store.js';
 import { submissionInfo } from './core.js';
 import { el, date, renderRecords, download } from './ui.js';
 import { LABELS, CASES } from './data.js';
 const $=id=>document.getElementById(id), store=createAuditStore(window.AUDIT_FIREBASE_CONFIG);
-let rows=[], authorized=false, stop=()=>{}, generation=0, detail=null, detailRequest=0;
+let rows=[], authorized=false, teacherUid=null, stop=()=>{}, generation=0, detail=null, detailRequest=0;
+const grading = createGradingView({ store, panel: $('grading'), getRows: () => rows });
 function message(text,error=false){$('status').textContent=text;$('status').className='status'+(error?' error':'');}
-function clear(){stop();stop=()=>{};generation++;detailRequest++;rows=[];detail=null;$('roster').replaceChildren();$('records').replaceChildren();$('detail').hidden=true;$('dashboard').hidden=true;}
+function clear(){grading.reset();stop();stop=()=>{};generation++;detailRequest++;rows=[];detail=null;$('roster').replaceChildren();$('records').replaceChildren();$('detail').hidden=true;$('dashboard').hidden=true;}
 function render(){
   const q=$('search').value.trim().toLocaleLowerCase('cs');
   const filtered=rows.filter(r=>submissionInfo(r).surname.toLocaleLowerCase('cs').includes(q));
@@ -20,12 +22,12 @@ function render(){
   }
 }
 function watch(){
-  stop();const mine=++generation;message('Načítám odevzdané práce…');
+  stop();grading.setAvailable(false);const mine=++generation;message('Načítám odevzdané práce…');
   stop=store.watchStudents((students,meta)=>{
     if(!authorized||mine!==generation)return;
-    rows=students.filter(submissionInfo).sort((a,b)=>(b.lastSavedAt||b.joinedAt||'').localeCompare(a.lastSavedAt||a.joinedAt||''));render();
+    grading.setAvailable(!meta.fromCache);rows=students.filter(submissionInfo).sort((a,b)=>(b.lastSavedAt||b.joinedAt||'').localeCompare(a.lastSavedAt||a.joinedAt||''));render();
     message(meta.fromCache?'Čekám na aktuální potvrzení ze serveru…':'Přehled je aktuální. Nová odevzdání se zobrazují automaticky.');
-  },error=>{if(mine===generation)message('Přehled se nepodařilo načíst. '+error.message,true);});
+  },error=>{if(mine===generation){grading.setAvailable(false);message('Přehled se nepodařilo načíst. '+error.message,true);}});
 }
 async function show(id){
   const mine=++detailRequest,epoch=generation;detail=null;$('records').replaceChildren();$('detail').hidden=false;$('detailName').textContent='Načítám práci…';$('detailStatus').textContent='';$('download').disabled=true;
@@ -49,7 +51,8 @@ $('download').addEventListener('click',()=>{
   download('\uFEFF'+text,'odevzdana_prace.txt');
 });
 store.teacherOnAuth(auth=>{
-  authorized=auth.authorized===true;clear();$('login').hidden=authorized;$('account').hidden=!authorized;
+  if(authorized&&auth.authorized===true&&teacherUid===auth.user.uid)return;
+  authorized=auth.authorized===true;teacherUid=authorized?auth.user.uid:null;clear();$('login').hidden=authorized;$('account').hidden=!authorized;
   if(!authorized){message(auth.error?.message||'Přihlaste se svým učitelským Google účtem.',!!auth.error);return;}
   $('email').textContent=auth.user.email;$('dashboard').hidden=false;watch();
 });
