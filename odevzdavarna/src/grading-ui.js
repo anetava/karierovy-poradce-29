@@ -1,5 +1,6 @@
+import { loadRubric } from './grading-rubric.js';
 import { submissionInfo } from './core.js';
-import { assessSubmission, gradingCsv, gradingReport, loadGradingRows, MAX_CASE_POINTS, summarize } from './grading.js';
+import { assessSubmission, gradingCsv, gradingReport, loadGradingRows, MAX_CASE_POINTS, readCoverage, rosterVersion, summarize } from './grading.js';
 import { date, download, el, renderRecords } from './ui.js';
 
 const button = (text, action) => {
@@ -12,43 +13,87 @@ const button = (text, action) => {
 export function createGradingView({ store, panel, getRows }) {
   let generation = 0;
   let batch = [];
+  const reviewedRows = new Map();
   let unread = [];
   let running = false;
   let available = false;
   let selected = null;
+  let key = null;
+  let keyGeneration = 0;
+  let snapshot = null;
+  let matchesSnapshot = false;
 
   const status = el('p', '', 'status');
   status.setAttribute('role', 'status');
   const overview = el('div', undefined, 'grading-table');
   const detail = el('section', undefined, 'card');
   detail.hidden = true;
+  const file = el('input');
+  file.type = 'file';
+  file.accept = '.json,application/json';
+  const fileLabel = el('label', 'Soukromý bodovací klíč pro vyučující', 'grading-criterion');
+  const coverageStatus = el('p', '', 'muted');
+  coverageStatus.setAttribute('role', 'status');
+  fileLabel.append(file);
+  file.addEventListener('change', async () => {
+    if (!available || !file.files[0]) return;
+    const mine = ++keyGeneration;
+    const selectedFile = file.files[0];
+    file.value = '';
+    try {
+      const data = await loadRubric(selectedFile);
+      if (mine !== keyGeneration || !available) return;
+      key = data;
+      status.textContent = 'Bodovací klíč je načten. Můžete spustit hodnocení.';
+      setControls();
+    } catch (error) {
+      if (mine === keyGeneration && available) status.textContent = error.message;
+    }
+  });
+  const coverage = () => readCoverage(batch, unread, available && matchesSnapshot && snapshot === rosterVersion(getRows()));
   const start = button('Vyhodnotit načtenou skupinu', run);
   const exportCsv = button('Stáhnout přehled CSV', () => {
     if (available && !running && (batch.length || unread.length)) {
-      download(gradingCsv(batch, unread), 'pravni-audit-prehled.csv', 'text/csv;charset=utf-8');
+      download(gradingCsv(batch, unread, coverage()), 'pravni-audit-prehled.csv', 'text/csv;charset=utf-8');
     }
   });
   const exportJson = button('Stáhnout hodnocení JSON', () => {
     if (available && !running && (batch.length || unread.length)) {
-      download(JSON.stringify(gradingReport(batch, unread), null, 2), 'pravni-audit-hodnoceni.json', 'application/json;charset=utf-8');
+      download(JSON.stringify(gradingReport(batch, unread, key, coverage()), null, 2), 'pravni-audit-hodnoceni.json', 'application/json;charset=utf-8');
     }
   });
   const controls = el('div', undefined, 'actions');
   controls.append(start, exportCsv, exportJson);
   panel.append(
     el('h2', 'Hodnocení právních auditů'),
-    el('p', 'Každý načtený případ má nejvýše 10 bodů. Návrhy vycházejí z bodovacích kritérií pro dané zadání. Před schválením porovnejte návrh s celou odpovědí.'),
+    el('p', 'Každý případ má nejvýše 10 bodů. Při revizi ověřte souvislosti odpovědi. Po 1 bodu za přesnost právních podkladů a za kvalitu rozboru může přidělit vyučující.'),
     el('p', 'Hodnocení je v paměti této stránky. CSV a JSON obsahují příjmení a jsou určeny vyučující. Před odchodem z přehledu si výsledek stáhněte.', 'help'),
-    controls, status, overview, detail,
+    fileLabel, controls, status, coverageStatus, overview, detail,
   );
 
   function setControls() {
-    start.disabled = !available || running;
+    file.disabled = !available || running;
+    start.disabled = !available || !key || running;
     exportCsv.disabled = exportJson.disabled = !available || running || (!batch.length && !unread.length);
+  }
+
+  function renderCoverage() {
+    coverageStatus.textContent = '';
+    if (snapshot === null) return;
+    const result = coverage();
+    if (!result.current) {
+      coverageStatus.textContent = 'Přehled se od kontrolního načtení změnil nebo čeká na potvrzení serveru. Pro ověření pokrytí spusťte hodnocení znovu.';
+      return;
+    }
+    if (!result.expected) return;
+    coverageStatus.textContent = result.complete
+      ? `Pokrytí odevzdaných případů 100 % · ověřeno ${result.received} z ${result.expected}. Tento údaj potvrzuje rozsah zpracování.`
+      : `Načteno ${result.received} z ${result.expected} očekávaných případů. Neúplná odevzdání ${result.incomplete}, nenačtená odevzdání ${result.unread}.`;
   }
 
   function renderOverview() {
     overview.replaceChildren();
+    renderCoverage();
     const rows = summarize(batch);
     const count = rows.reduce((sum, row) => sum + row.received, 0);
     const approved = rows.reduce((sum, row) => sum + row.approved, 0);
@@ -165,7 +210,7 @@ export function createGradingView({ store, panel, getRows }) {
   }
 
   async function run() {
-    if (!available || running) return;
+    if (!available || !key || running) return;
     running = true;
     const mine = ++generation;
     const active = () => available && generation === mine;
@@ -174,28 +219,33 @@ export function createGradingView({ store, panel, getRows }) {
     detail.hidden = true;
     setControls();
     status.textContent = 'Načítám případy z databáze…';
-    const results = await loadGradingRows(getRows(), id => store.studentDetails(id), active, (done, total) => {
+    const rows = getRows();
+    const requestedVersion = rosterVersion(rows);
+    const results = await loadGradingRows(rows, id => store.studentDetails(id), active, (done, total) => {
       status.textContent = `Načteno ${done} z ${total} odevzdání…`;
     });
     if (!active()) return;
-    const previous = new Map(batch.map(row => [row.id, row]));
     batch = [];
     unread = [];
-    for (const { row, value } of results) {
+    snapshot = requestedVersion;
+    matchesSnapshot = results.every(({ row, value }) => !value || rosterVersion([row]) === rosterVersion([value.student]));
+    for (const { row, value, attempts } of results) {
       const info = value && submissionInfo(value.student);
       if (!info) {
-        unread.push({ id: row.id, surname: submissionInfo(row).surname, submittedAt: row.lastSavedAt || row.joinedAt || '', expected: submissionInfo(row).expected });
+        unread.push({ id: row.id, surname: submissionInfo(row).surname, submittedAt: row.lastSavedAt || row.joinedAt || '', expected: submissionInfo(row).expected, attempts });
         continue;
       }
-      const graded = assessSubmission(value, info);
-      const prior = previous.get(graded.id);
+      const graded = assessSubmission(value, info, key);
+      const prior = reviewedRows.get(graded.id);
       if (prior) graded.cases = graded.cases.map(item => {
         const old = prior.records[item.id];
         const current = value.records[item.id];
         const review = prior.cases.find(entry => entry.id === item.id);
         return review && old.revision === current.revision && old.savedAt === current.savedAt ? review : item;
       });
-      batch.push({ ...graded, records: value.records });
+      const evaluated = { ...graded, records: value.records };
+      reviewedRows.set(evaluated.id, evaluated);
+      batch.push(evaluated);
     }
     running = false;
     status.textContent = results.length ? 'Návrhy bodů a zpětné vazby jsou připraveny ke kontrole.' : 'V odevzdávárně zatím nejsou žádné práce.';
@@ -206,6 +256,13 @@ export function createGradingView({ store, panel, getRows }) {
   function reset() {
     available = running = false;
     generation++;
+    keyGeneration++;
+    key = null;
+    file.value = '';
+    snapshot = null;
+    matchesSnapshot = false;
+    coverageStatus.textContent = '';
+    reviewedRows.clear();
     batch = [];
     unread = [];
     selected = null;
@@ -227,6 +284,7 @@ export function createGradingView({ store, panel, getRows }) {
       }
       available = value;
       setControls();
+      renderCoverage();
     },
   };
 }

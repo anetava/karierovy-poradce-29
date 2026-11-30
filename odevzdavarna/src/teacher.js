@@ -25,7 +25,7 @@ function watch(){
   stop();grading.setAvailable(false);const mine=++generation;message('Načítám odevzdané práce…');
   stop=store.watchStudents((students,meta)=>{
     if(!authorized||mine!==generation)return;
-    grading.setAvailable(!meta.fromCache);rows=students.filter(submissionInfo).sort((a,b)=>(b.lastSavedAt||b.joinedAt||'').localeCompare(a.lastSavedAt||a.joinedAt||''));render();
+    rows=students.filter(submissionInfo).sort((a,b)=>(b.lastSavedAt||b.joinedAt||'').localeCompare(a.lastSavedAt||a.joinedAt||''));grading.setAvailable(!meta.fromCache);render();
     message(meta.fromCache?'Čekám na aktuální potvrzení ze serveru…':'Přehled je aktuální. Nová odevzdání se zobrazují automaticky.');
   },error=>{if(mine===generation){grading.setAvailable(false);message('Přehled se nepodařilo načíst. '+error.message,true);}});
 }
