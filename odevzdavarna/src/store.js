@@ -47,13 +47,17 @@ function objectKeys(value, allowed) {
 function validDate(value) {
   return /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) && Number(value.slice(0, 4)) > 0 && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 }
-function validSource(value) { try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && Boolean(url.hostname); } catch { return false; } }
+function validSource(value) {
+  // Match the database's URL shape as well as the browser's parser.
+  if (!/^https?:\/\/[^/\s?#]+[^\s]*$/.test(value) || /\s/.test(value)) return false;
+  try { return Boolean(new URL(value).hostname); } catch { return false; }
+}
 export function normalizeRecord(value) {
   objectKeys(value, RECORD_KEYS);
   const record = {};
   for (const [key, maximum] of Object.entries(FIELD_LIMITS)) {
     if (value[key] !== undefined && (typeof value[key] !== 'string' || value[key].length > maximum)) fail(422, 'FIELD_LIMIT', `Pole „${LABELS[key]}“ má nesprávný formát nebo překračuje ${maximum} znaků.`);
-    record[key] = value[key] ?? '';
+    record[key] = key === 'source' ? (value[key] ?? '').trim() : value[key] ?? '';
   }
   for (const key of ['readConfirmed', 'complete']) {
     if (value[key] !== undefined && typeof value[key] !== 'boolean') fail(422, 'INVALID_INPUT', 'Stav vyplnění má nesprávný formát.');
@@ -65,6 +69,9 @@ export function normalizeRecord(value) {
   if (record.complete) {
     if (!Object.keys(FIELD_LIMITS).every(key => record[key].trim()) || !record.readConfirmed || !validDate(record.checkedAt) || !validDate(record.effective) || !validSource(record.source) || !record.completedAt || Number.isNaN(Date.parse(record.completedAt))) fail(422, 'INCOMPLETE_RECORD', 'Audit označený jako vyplněný musí obsahovat všechna pole, platná data, zdroj a potvrzení čtení.');
     record.completedAt = new Date(record.completedAt).toISOString();
+    if (!validDate(record.completedAt.slice(0, 10)) || record.completedAt.length !== 24) {
+      fail(422, 'INCOMPLETE_RECORD', 'Audit má neplatné datum dokončení.');
+    }
   }
   return record;
 }
@@ -91,7 +98,7 @@ function validUid(uid) { return typeof uid === 'string' && /^[A-Za-z0-9_-]{1,128
 function caseId(value) { const id = String(value); if (!/^[0-9]$/.test(id)) fail(422, 'INVALID_CASE', 'Neplatný případ.'); return id; }
 function sameRecord(a, b) { return RECORD_KEYS.every(key => a[key] === b[key]); }
 
-export function createAuditStore(config, { hostname = globalThis.location?.hostname || '' } = {}) {
+export function createAuditStore(config, { hostname = globalThis.location?.hostname || '', persistStudentSession = false } = {}) {
   const emulator = config?.emulator === true;
   const configured = Boolean(config && typeof config === 'object'
     && ['apiKey', 'projectId', 'authDomain', 'appId'].every(key => typeof config[key] === 'string' && config[key].trim() && !/YOUR_|REPLACE_|PLACEHOLDER/i.test(config[key]))
@@ -104,7 +111,7 @@ export function createAuditStore(config, { hostname = globalThis.location?.hostn
     const firebaseConfig = Object.fromEntries(['apiKey', 'projectId', 'authDomain', 'appId', 'messagingSenderId', 'storageBucket'].filter(key => typeof config[key] === 'string').map(key => [key, config[key]]));
     const app = existing || initializeApp(firebaseConfig, name);
     if (app.options.projectId !== config.projectId) fail(503, 'COURSE_NOT_CONFIGURED', 'Na stránce je neslučitelné připojení úložiště. Obnovte stránku.');
-    const persistence = (teacher ? [browserSessionPersistence] : [inMemoryPersistence]).filter(item => typeof item === 'function');
+    const persistence = (teacher || persistStudentSession ? [browserSessionPersistence, inMemoryPersistence] : [inMemoryPersistence]).filter(item => typeof item === 'function');
     const dependencies = { persistence: persistence.length ? persistence : inMemoryPersistence };
     // The SDK's Node entry omits browser-only classes. Keep the emulator tests
     // honest without attempting a popup or relying on browser globals in Node.
